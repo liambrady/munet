@@ -2930,7 +2930,17 @@ class BaseMunet(LinuxNamespace):
         if intf_constraints:
             node1.set_intf_constraints(if1, **intf_constraints)
 
-    def add_link(self, node1, node2, if1, if2, mtu=None, **intf_constraints):
+    def add_link(
+        self,
+        node1,
+        node2,
+        if1,
+        if2,
+        mtu=None,
+        mac1=None,
+        mac2=None,
+        **intf_constraints,
+    ):
         """Add a link between switch and node or 2 nodes.
 
         If constraints are given they are applied to each endpoint. See
@@ -2962,6 +2972,7 @@ class BaseMunet(LinuxNamespace):
             assert name1 in self.hosts
             name1, name2 = name2, name1
             if1, if2 = if2, if1
+            mac1, mac2 = mac2, mac1
         else:
             # p2p link
             assert name1 in self.hosts
@@ -2991,11 +3002,15 @@ class BaseMunet(LinuxNamespace):
             lhost.cmd_raises_nsonly("ip link set {} name {}".format(lifname, nsif1))
             if mtu:
                 lhost.cmd_raises_nsonly("ip link set {} mtu {}".format(nsif1, mtu))
+            if mac1:
+                lhost.cmd_raises_nsonly("ip link set {} address {}".format(nsif1, mac1))
             lhost.cmd_raises_nsonly("ip link set {} up".format(nsif1))
             lhost.register_interface(if1)
 
             if mtu:
                 rhost.cmd_raises_nsonly("ip link set {} mtu {}".format(nsif2, mtu))
+            if mac2:
+                rhost.cmd_raises_nsonly("ip link set {} address {}".format(nsif2, mac2))
             rhost.cmd_raises_nsonly("ip link set {} up".format(nsif2))
             rhost.register_interface(if2)
         else:
@@ -3031,6 +3046,15 @@ class BaseMunet(LinuxNamespace):
                 #     )
                 switch.cmd_raises_nsonly("ip link set {} mtu {}".format(nsif1, mtu))
                 rhost.cmd_raises_nsonly("ip link set {} mtu {}".format(nsif2, mtu))
+
+            if mac1:
+                switch.cmd_raises_nsonly(
+                    "ip link set {} address {}".format(nsif1, mac1)
+                )
+            if mac2:
+                rhost.cmd_raises_nsonly(
+                    "ip link set {} address {}".format(nsif2, mac2)
+                )
 
             switch.register_interface(if1)
             rhost.register_interface(if2)
