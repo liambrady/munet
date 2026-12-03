@@ -143,7 +143,7 @@ async def test_timeout_cancels_siblings_preserving_started_processes(
         "r1",
         lifecycle_stages=[
             LifecycleStage(
-                cmd="exec sleep 60", ready_cmd=f"touch {gate}; exec sleep 60"
+                cmd="exec sleep 60", ready_cmd=f'echo "$$" > {gate}\nexec sleep 60'
             ),
             LifecycleStage(cmd="echo never"),
         ],
@@ -163,6 +163,8 @@ async def test_timeout_cancels_siblings_preserving_started_processes(
         await run_topology(unet_perfunc_share)
     assert gate.exists() and not cancelled.exists()
     assert not node.stage_states[1].entered and not bad.stage_states[1].entered
+    ready_pid = int(gate.read_text())
+    assert node.cmd_status(f"kill -0 {ready_pid}", warn=False)[0] != 0
     [watcher] = unet_perfunc_share.process_exit_tasks
     assert watcher is node.cmd_procs[0].task
     assert not watcher.done()

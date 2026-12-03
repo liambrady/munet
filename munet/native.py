@@ -464,8 +464,8 @@ class NodeMixin:
 
         Use the node namespace when ns_only is True. Capture output in
         temporary files so inherited pipes cannot delay cleanup. On
-        cancellation, finish any pending spawn, kill the process group,
-        and reap the subprocess before re-raising.
+        cancellation, finish any pending spawn, kill the process group, and
+        wait briefly for the child to be reaped before re-raising.
         """
         popen = self.async_popen_nsonly if ns_only else self.async_popen
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -485,10 +485,21 @@ class NodeMixin:
                 if not spawn.cancelled() and spawn.exception() is None:
                     proc = spawn.result()
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    await proc.wait()
+                        # Descendant zombies can outlive the reaped child.
+                        await self.async_cleanup_pid(
+                            proc.pid,
+                            wait_sec=2,
+                            is_pgroup=True,
+                            proc=proc,
+                            signals=(signal.SIGKILL,),
+                            wait_for_group=False,
+                        )
+                    except TimeoutError:
+                        self.logger.warning(
+                            "%s: timed out reaping cancelled lifecycle command %s",
+                            self,
+                            proc.pid,
+                        )
                 raise
             out.seek(0)
             err.seek(0)

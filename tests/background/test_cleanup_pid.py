@@ -140,6 +140,29 @@ async def test_cleanup_pid_signal_exit_status(
         _stop_sync(proc)
 
 
+async def test_async_cleanup_pid_sigkill_without_waiting_for_group(
+    commander, monkeypatch, caplog
+):
+    """Reap the child after SIGKILL even when the process group still exists."""
+    proc = await asyncio.create_subprocess_exec(
+        *_python("import time; time.sleep(60)"), start_new_session=True
+    )
+    monkeypatch.setattr(commander, "pid_exists", lambda *args, **kwargs: True)
+    try:
+        result = await commander.async_cleanup_pid(
+            proc.pid,
+            wait_sec=2,
+            is_pgroup=True,
+            proc=proc,
+            signals=(signal.SIGKILL,),
+            wait_for_group=False,
+        )
+        assert result == proc.returncode == -signal.SIGKILL
+        assert "failed to confirm termination" not in caplog.text
+    finally:
+        await _stop_async(proc)
+
+
 @pytest.mark.parametrize("exit_code", [0, 37])
 def test_reap_pid_popen(commander, exit_code):
     proc = subprocess.Popen(_python(f"import sys; sys.exit({exit_code})"))
