@@ -146,8 +146,17 @@ async def test_cleanup_pid_sigkill_without_waiting_for_group(
     commander, caplog, async_cleanup
 ):
     """Reap the group leader while a killed member remains a zombie."""
-    proc = subprocess.Popen(
-        _python("import os, time; os.setpgid(0, 0); print('READY'); time.sleep(60)"),
+    child = """
+import os
+import sys
+import time
+
+os.setpgid(0, int(sys.argv[1]))
+print("READY")
+time.sleep(60)
+"""
+    proc = commander.popen(
+        _python(child, 0),
         stdout=subprocess.PIPE,
         text=True,
     )
@@ -155,12 +164,12 @@ async def test_cleanup_pid_sigkill_without_waiting_for_group(
     try:
         assert _sync_readline(proc).strip() == "READY"
         # Both processes are our children, so only this test can reap the member.
-        member = os.posix_spawn(
-            sys.executable,
-            _python("import time; time.sleep(60)"),
-            os.environ,
-            setpgroup=proc.pid,
+        member = commander.popen(
+            _python(child, proc.pid),
+            stdout=subprocess.PIPE,
+            text=True,
         )
+        assert _sync_readline(member).strip() == "READY"
         options = dict(
             wait_sec=2,
             is_pgroup=True,
@@ -173,13 +182,12 @@ async def test_cleanup_pid_sigkill_without_waiting_for_group(
         else:
             result = commander.cleanup_pid(proc.pid, **options)
         assert result == proc.returncode == -signal.SIGKILL
-        assert _wait_unreaped(member).si_status == signal.SIGKILL
+        assert _wait_unreaped(member.pid).si_status == signal.SIGKILL
         assert commander.pid_exists(proc.pid, is_pgroup=True)
         assert "failed to confirm termination" not in caplog.text
     finally:
         if member is not None:
-            os.kill(member, signal.SIGKILL)
-            os.waitpid(member, 0)
+            _stop_sync(member)
         _stop_sync(proc)
 
 
