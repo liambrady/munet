@@ -14,3 +14,15 @@ class MunetError(Exception):
 
 class MunetConfigError(MunetError):
     """Invalid munet topology or configuration."""
+
+
+class MunetCliError(MunetError):
+    """A generic munet CLI error."""
+
+
+class MunetCliUnknownKindError(MunetCliError):
+    """A kind selector refers to a nonexistent kind."""
+
+
+class MunetCliInvalidRegexError(MunetCliError):
+    """A host selector contains an invalid regular expression."""
