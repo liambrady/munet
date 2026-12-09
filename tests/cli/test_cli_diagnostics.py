@@ -84,3 +84,80 @@ def test_unique_host_suggestion():
     stdout = io.StringIO()
     cli.suggest_host(stdout, "nde1", {"node1", "node2"})
     assert "node1" in stdout.getvalue()
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+@pytest.mark.parametrize(
+    ("line", "selected"),
+    [
+        ("@sshserver", ["r1"]),
+        ("@sshserver @remotessh", ["r1", "r3"]),
+        ("@sshserver r2 /r3/", ["r1", "r2", "r3"]),
+        ("@sshserver r1", ["r1", "r1"]),
+        ("@sshserver /r1/", ["r1", "r1"]),
+        ("@z_kind r2", ["r2"]),
+        ("@z_kind", []),
+    ],
+)
+async def test_kind_selection(unet, line, selected):
+    stdout = io.StringIO()
+    assert await cli.doline(unet, f"{line} sh echo selected", stdout)
+    output = stdout.getvalue()
+    if selected:
+        assert output.count("selected") == len(selected)
+        assert [
+            line.split(": ", 1)[1].split()[0]
+            for line in output.splitlines()
+            if line.startswith("------ Host: ")
+        ] == selected
+    else:
+        assert "%" in output
+        assert "selected" not in output
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@nonexistent sh echo executed",
+        "r1 @nonexistent sh echo executed",
+        "@nonexistent",
+        "@z_kind",
+        "/absent.*/",
+        "count @nonexistent",
+        "count @z_kind",
+        "ssh-count @remotessh",
+        "window-echo @z_kind text",
+        "@z_kind toplevel-ip link show",
+    ],
+)
+async def test_kind_selection_errors(unet, line):
+    stdout = io.StringIO()
+    assert await cli.doline(unet, line, stdout)
+    assert "%" in stdout.getvalue()
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+async def test_kind_selector_in_command_arguments(unet):
+    stdout = io.StringIO()
+    assert await cli.doline(unet, "r1 sh echo @nonexistent", stdout)
+    assert stdout.getvalue().strip() == "@nonexistent"
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+@pytest.mark.parametrize(
+    ("selectors", "kinds", "selected"),
+    [
+        ("@sshserver r2 /r3/", [], ["r1", "r2", "r3"]),
+        ("@sshserver r1", [], ["r1", "r1"]),
+        ("@sshserver @remotessh", ["sshserver"], ["r1"]),
+        ("@remotessh", ["sshserver"], []),
+    ],
+)
+async def test_window_kind_selection(unet, selectors, kinds, selected):
+    hosts, remainder, explicit = cli.win_cmd_host_split(
+        unet, selectors, kinds, False
+    )
+    assert hosts == selected
+    assert not remainder
+    assert explicit
