@@ -116,8 +116,25 @@ def get_host_regex(restr):
         return None
 
 
-def expand_host(restr, names):
+class UnknownKindError(ValueError):
+    """A kind selector refers to a nonexistent kind."""
+
+
+def is_kind_selector(token):
+    return token.startswith("@")
+
+
+def get_known_kinds(unet):
+    return set(unet.config.get("kinds", {}))
+
+
+def expand_host(unet, restr, names):
     """Expand a selector, or return None if the token is not a selector."""
+    if is_kind_selector(restr):
+        kind = restr[1:]
+        if kind not in get_known_kinds(unet):
+            raise UnknownKindError(kind)
+        return [name for name in names if unet.hosts[name].config.get("kind") == kind]
     if regexp := get_host_regex(restr):
         return [name for name in names if regexp.fullmatch(name)]
     if restr in names:
@@ -136,7 +153,7 @@ def split_host_selectors(unet, tokens, all_hosts):
     hosts = []
     banner = False
     for i, token in enumerate(tokens):
-        matches = expand_host(token, all_hosts)
+        matches = expand_host(unet, token, all_hosts)
         if matches is None:
             if i == 0 and token == "*":
                 return sorted(all_hosts), tokens[1:], True, True
@@ -144,7 +161,7 @@ def split_host_selectors(unet, tokens, all_hosts):
                 return [unet], tokens[1:], True, False
             break
         hosts.extend(matches)
-        banner |= is_host_regex(token)
+        banner |= is_host_regex(token) or is_kind_selector(token)
     else:
         i = len(tokens)
 
@@ -158,6 +175,13 @@ def suggest_host(outf, name, hosts):
     matches = difflib.get_close_matches(name, hosts, n=2, cutoff=0.8)
     if len(matches) == 1:
         outf.write(f"% Did you mean host '{matches[0]}' instead of '{name}'?\n")
+
+
+def report_unknown_kind(unet, outf, kind):
+    outf.write(f"% Unknown kind: {kind}\n")
+    matches = difflib.get_close_matches(kind, get_known_kinds(unet), n=2, cutoff=0.8)
+    if len(matches) == 1:
+        outf.write(f"% Did you mean kind '{matches[0]}' instead of '{kind}'?\n")
 
 
 def host_cmd_split(unet, line, toplevel):
@@ -276,6 +300,7 @@ Basic Commands:
     - '*' for all hosts
     - '.' for the parent munet
     - a regex specified between '/' (e.g., '/rtr.*/')
+    - '@KIND' for all hosts of a configured kind
 
 New Window Commands:\n"""
         + "\n".join([f"  {ww[v][0]}\t:: {ww[v][1]}" for v in w])
@@ -486,6 +511,14 @@ class Completer:
         elif not bool(done_set & cli_run_cmds):
             all_cmds = hosts | cli_run_cmds
 
+        if text.startswith("@") and (first_token or is_window_cmd or all_cmds):
+            known_kinds = get_known_kinds(self.unet)
+            if is_window_cmd:
+                kinds = self.unet.cli_in_window_cmds[tokens[0]][4]
+                if kinds:
+                    known_kinds &= set(kinds)
+            all_cmds = {"@" + kind for kind in known_kinds}
+
         if not text:
             completes = all_cmds
         else:
@@ -538,7 +571,11 @@ async def doline(
         # if toplevel:
         #     ucmd = " ".join(nline.split())
         # else:
-        hosts, ucmd, explicit = win_cmd_host_split(unet, nline, kinds, False)
+        try:
+            hosts, ucmd, explicit = win_cmd_host_split(unet, nline, kinds, False)
+        except UnknownKindError as error:
+            report_unknown_kind(unet, outf, error.args[0])
+            return True
         if isinstance(execfmt, str):
             found_brace = "{}" in execfmt
         else:
@@ -599,7 +636,11 @@ async def doline(
     #     banner = False
     # else:
 
-    hosts, cmd, nline, banner, explicit = host_cmd_split(unet, line, toplevel)
+    try:
+        hosts, cmd, nline, banner, explicit = host_cmd_split(unet, line, toplevel)
+    except UnknownKindError as error:
+        report_unknown_kind(unet, outf, error.args[0])
+        return True
     if explicit and not hosts:
         outf.write("% No host[s] matched\n")
         return True
@@ -684,18 +725,23 @@ async def local_cli(unet, outf, prompt, histfile, background):
     completer = Completer(unet)
     readline.parse_and_bind("tab: complete")
     readline.set_completer(completer.complete)
+    old_delims = readline.get_completer_delims()
+    readline.set_completer_delims(old_delims.replace("@", ""))
 
     print("\n--- Munet CLI Starting ---\n\n")
-    while True:
-        try:
-            line = await async_input(prompt, histfile)
-            if line is None:
-                return
+    try:
+        while True:
+            try:
+                line = await async_input(prompt, histfile)
+                if line is None:
+                    return
 
-            if not await doline(unet, line, outf, background):
-                return
-        except KeyboardInterrupt:
-            outf.write("%% Caught KeyboardInterrupt\nUse ^D or 'quit' to exit")
+                if not await doline(unet, line, outf, background):
+                    return
+            except KeyboardInterrupt:
+                outf.write("%% Caught KeyboardInterrupt\nUse ^D or 'quit' to exit")
+    finally:
+        readline.set_completer_delims(old_delims)
 
 
 def init_history(unet, histfile):
