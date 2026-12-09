@@ -14,3 +14,7 @@ class MunetError(Exception):
 
 class MunetConfigError(MunetError):
     """Invalid munet topology or configuration."""
+
+
+class MunetUnknownKindError(MunetError):
+    """A kind selector refers to a nonexistent kind."""
