@@ -9,6 +9,7 @@
 
 import argparse
 import asyncio
+import difflib
 import functools
 import logging
 import multiprocessing
@@ -147,6 +148,15 @@ def expand_hosts(restrs, names):
     return sorted(hosts)
 
 
+def suggest_host(outf, name, hosts):
+    """Suggest a host only when there is a single plausible match."""
+    if not name or name in ("*", ".") or is_host_regex(name) or name in hosts:
+        return
+    matches = difflib.get_close_matches(name, hosts, n=2, cutoff=0.8)
+    if len(matches) == 1:
+        outf.write(f"% Did you mean host '{matches[0]}' instead of '{name}'?\n")
+
+
 def host_cmd_split(unet, line, toplevel):
     all_hosts = set(unet.hosts)
     csplit = line.split()
@@ -185,13 +195,16 @@ def host_cmd_split(unet, line, toplevel):
     return hosts, csplit[0], " ".join(csplit[1:]), banner
 
 
+def get_hosts_for_kinds(unet, kinds):
+    """Return the names of hosts eligible for the given kinds."""
+    return {
+        x for x in unet.hosts
+        if not kinds or unet.hosts[x].config.get("kind", "") in kinds
+    }
+
+
 def win_cmd_host_split(unet, cmd, kinds, defall):
-    if kinds:
-        all_hosts = {
-            x for x in unet.hosts if unet.hosts[x].config.get("kind", "") in kinds
-        }
-    else:
-        all_hosts = set(unet.hosts)
+    all_hosts = get_hosts_for_kinds(unet, kinds)
 
     csplit = cmd.split()
     i = 0
@@ -496,7 +509,9 @@ class Completer:
                 set(cli_builtins) | hosts | cli_run_cmds | cli_win_cmds | top_run_cmds
             )
         elif is_window_cmd:
-            all_cmds = hosts
+            # Window cmds may be restricted to specific kinds
+            kinds = self.unet.cli_in_window_cmds[tokens[0]][4]
+            all_cmds = get_hosts_for_kinds(self.unet, kinds)
         elif tokens and tokens[0] in top_run_cmds:
             # nothing to complete if a top level command
             pass
@@ -556,11 +571,6 @@ async def doline(
         #     ucmd = " ".join(nline.split())
         # else:
         hosts, ucmd = win_cmd_host_split(unet, nline, kinds, False)
-        if not hosts:
-            if not toplevel:
-                return True
-            hosts = [unet]
-
         if isinstance(execfmt, str):
             found_brace = "{}" in execfmt
         else:
@@ -572,14 +582,34 @@ async def doline(
         if not found_brace and ucmd and not toplevel:
             # CLI command does not expect user command so treat as hosts of which some
             # must be unknown
+            eligible = get_hosts_for_kinds(unet, kinds)
             unknowns = [x for x in ucmd.split() if x not in unet.hosts]
-            outf.write(f"% Unknown host[s]: {' '.join(unknowns)}\n")
+            ineligible = [
+                x for x in ucmd.split()
+                if x in unet.hosts and x not in eligible
+            ]
+            if unknowns:
+                outf.write(f"% Unknown host[s]: {' '.join(unknowns)}\n")
+                for name in unknowns:
+                    suggest_host(outf, name, eligible)
+            if ineligible:
+                outf.write(
+                    f"% Host[s] not eligible for '{cmd}': {' '.join(ineligible)}\n"
+                )
+            if not unknowns and not ineligible:
+                outf.write(f"% Unexpected host[s] selected: {ucmd}\n")
             return True
 
-        try:
-            if not hosts and toplevel:
-                hosts = [unet]
+        if not hosts:
+            if not toplevel:
+                if nline:
+                    outf.write(f"% No host[s] matched: {nline}\n")
+                else:
+                    outf.write("% No host[s] specified\n")
+                return True
+            hosts = [unet]
 
+        try:
             for host in hosts:
                 shcmd = get_shcmd(unet, host, kinds, execfmt, ucmd)
                 if toplevel or host == unet:
@@ -612,6 +642,7 @@ async def doline(
         cmd = ""
     else:
         outf.write(f"% Unknown command: {cmd} {nline}\n")
+        suggest_host(outf, cmd, unet.hosts)
         return True
 
     execfmt, toplevel, kinds, ns_only, interactive = unet.cli_run_cmds[cmd][2:]
