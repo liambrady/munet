@@ -100,23 +100,16 @@ def test_unique_host_suggestion():
         ("@sshserver r1", ["r1", "r1"]),
         ("@sshserver /r1/", ["r1", "r1"]),
         ("@z_kind r2", ["r2"]),
-        ("@z_kind", []),
     ],
 )
 async def test_kind_selection(unet, line, selected):
     stdout = io.StringIO()
-    assert await cli.doline(unet, f"{line} sh echo selected", stdout)
+    assert await cli.doline(unet, f"{line} hostname", stdout)
     output = stdout.getvalue()
-    if selected:
-        assert output.count("selected") == len(selected)
-        assert [
-            line.split(": ", 1)[1].split()[0]
-            for line in output.splitlines()
-            if line.startswith("------ Host: ")
-        ] == selected
-    else:
-        assert "%" in output
-        assert "selected" not in output
+    assert [
+        value for value in output.splitlines() if value.startswith("HOSTNAME is ")
+    ] == [f"HOSTNAME is {host}" for host in selected]
+    assert output.count("------ Host: ") == len(selected)
 
 
 @pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
@@ -127,6 +120,7 @@ async def test_kind_selection(unet, line, selected):
         "r1 @nonexistent sh echo executed",
         "@nonexistent",
         "@z_kind",
+        "@z_kind sh echo executed",
         "/absent.*/",
         "count @nonexistent",
         "count @z_kind",
@@ -138,7 +132,9 @@ async def test_kind_selection(unet, line, selected):
 async def test_kind_selection_errors(unet, line):
     stdout = io.StringIO()
     assert await cli.doline(unet, line, stdout)
-    assert "%" in stdout.getvalue()
+    output = stdout.getvalue()
+    assert "%" in output
+    assert "executed" not in output.splitlines()
 
 
 @pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
