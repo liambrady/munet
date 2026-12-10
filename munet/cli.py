@@ -834,23 +834,21 @@ async def local_cli(unet, outf, prompt, histfile, background):
     completer = Completer(unet)
     readline.parse_and_bind("tab: complete")
     readline.set_completer(completer.complete)
-    old_delims = readline.get_completer_delims()
-    readline.set_completer_delims(old_delims.replace("@", ""))
+    readline.set_completer_delims(
+        readline.get_completer_delims().replace("@", "")
+    )
 
-    print("\n--- Munet CLI Starting ---\n\n")
-    try:
-        while True:
-            try:
-                line = await async_input(prompt, histfile)
-                if line is None:
-                    return
+    print("\n--- Munet CLI Starting ---\n")
+    while True:
+        try:
+            line = await async_input(prompt, histfile)
+            if line is None:
+                return
 
-                if not await doline(unet, line, outf, background):
-                    return
-            except KeyboardInterrupt:
-                outf.write("%% Caught KeyboardInterrupt\nUse ^D or 'quit' to exit")
-    finally:
-        readline.set_completer_delims(old_delims)
+            if not await doline(unet, line, outf, background):
+                return
+        except KeyboardInterrupt:
+            outf.write("%% Caught KeyboardInterrupt\nUse ^D or 'quit' to exit")
 
 
 def init_history(unet, histfile):
