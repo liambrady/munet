@@ -27,11 +27,11 @@ import tempfile
 import termios
 import tty
 
-from .exceptions import MunetUnknownKindError
-
 try:
     from . import linux
     from .config import list_to_dict_with_key
+    from .exceptions import MunetInvalidRegexError
+    from .exceptions import MunetUnknownKindError
 except ImportError:
     # We cannot use relative imports and still run this module directly as a script, and
     # there are some use cases where we want to run this file as a script.
@@ -39,6 +39,8 @@ except ImportError:
     import linux
 
     from config import list_to_dict_with_key
+    from exceptions import MunetInvalidRegexError
+    from exceptions import MunetUnknownKindError
 
 
 ENDMARKER = b"\x00END\x00"
@@ -110,13 +112,13 @@ def is_host_regex(restr):
 
 
 def get_host_regex(restr):
-    try:
-        if len(restr) < 3 or restr[0] != "/" or restr[-1] != "/":
-            return None
-        return re.compile(restr[1:-1])
-    except re.error:
-        logging.error("Invalid regex")
+    """Compile a host regex, or return None for a non-regex token."""
+    if not is_host_regex(restr):
         return None
+    try:
+        return re.compile(restr[1:-1])
+    except (re.error, OverflowError) as error:
+        raise MunetInvalidRegexError(f"Invalid regex {restr}: {error}") from error
 
 
 def is_kind_selector(token):
@@ -138,9 +140,6 @@ def expand_host(unet, restr, names):
         return [name for name in names if regexp.fullmatch(name)]
     if restr in names:
         return [restr]
-    if is_host_regex(restr):
-        # Invalid regexps are treated as matching nothing
-        return []
     return None
 
 
@@ -685,6 +684,9 @@ async def doline(
         except MunetUnknownKindError as error:
             report_unknown_kind(unet, outf, error.args[0])
             return True
+        except MunetInvalidRegexError as error:
+            outf.write(f"% {error}\n")
+            return True
         if isinstance(execfmt, str):
             found_brace = "{}" in execfmt
         else:
@@ -749,6 +751,9 @@ async def doline(
         hosts, cmd, nline, banner, explicit = host_cmd_split(unet, line, toplevel)
     except MunetUnknownKindError as error:
         report_unknown_kind(unet, outf, error.args[0])
+        return True
+    except MunetInvalidRegexError as error:
+        outf.write(f"% {error}\n")
         return True
     if explicit and not hosts:
         outf.write("% No host[s] matched\n")
@@ -834,11 +839,9 @@ async def local_cli(unet, outf, prompt, histfile, background):
     completer = Completer(unet)
     readline.parse_and_bind("tab: complete")
     readline.set_completer(completer.complete)
-    readline.set_completer_delims(
-        readline.get_completer_delims().replace("@", "")
-    )
+    readline.set_completer_delims(readline.get_completer_delims().replace("@", ""))
 
-    print("\n--- Munet CLI Starting ---\n")
+    print("\n--- Munet CLI Starting ---\n\n")
     while True:
         try:
             line = await async_input(prompt, histfile)

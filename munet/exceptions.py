@@ -18,3 +18,7 @@ class MunetConfigError(MunetError):
 
 class MunetUnknownKindError(MunetError):
     """A kind selector refers to a nonexistent kind."""
+
+
+class MunetInvalidRegexError(MunetError):
+    """A host selector contains an invalid regular expression."""

@@ -12,6 +12,7 @@ import io
 import pytest
 
 from munet import cli
+from munet.exceptions import MunetInvalidRegexError
 
 
 @pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
@@ -23,6 +24,9 @@ from munet import cli
         "count zzzz r2",
         "count r2 zzzz",
         "count /absent.*/",
+        "count /[abc/",
+        "count /[abc/ r1",
+        "count r1 /[abc/",
         "count * r1",
         "count . r1",
         "count r",
@@ -161,3 +165,28 @@ async def test_window_kind_selection(unet, selectors, kinds, selected):
     assert hosts == selected
     assert not remainder
     assert explicit
+
+
+def test_invalid_host_regex():
+    with pytest.raises(MunetInvalidRegexError):
+        cli.get_host_regex("/[abc/")
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+@pytest.mark.parametrize("selectors", ["/[abc/", "/[abc/ r1", "r1 /[abc/"])
+async def test_invalid_regex_selection(unet, selectors):
+    stdout = io.StringIO()
+    assert await cli.doline(unet, f"{selectors} sh echo executed", stdout)
+    output = stdout.getvalue()
+    assert "%" in output
+    assert "executed" not in output.splitlines()
+
+    with pytest.raises(MunetInvalidRegexError):
+        cli.win_cmd_host_split(unet, selectors, [], False)
+
+
+@pytest.mark.parametrize("unet", [True, False], indirect=["unet"])
+async def test_invalid_regex_in_command_arguments(unet):
+    stdout = io.StringIO()
+    assert await cli.doline(unet, "r1 sh echo /[abc/", stdout)
+    assert stdout.getvalue().strip() == "/[abc/"
